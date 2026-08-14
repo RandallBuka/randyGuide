@@ -248,8 +248,8 @@
     if (depth !== 0 || brackets !== 0) return false;
     const ch = src[i];
     if (!"+-–—•".includes(ch)) return false;
-    // Bullet markers appear at the start or after a separator — never mid-word
-    // (so "Bacon, Egg & Cheese" stays one item; "+Bacon, +Egg" are two).
+    // Only a bullet at string start or after a list separator/whitespace.
+    // Mid-word hyphens must stay in the name (Honey-Chipotle, All-American).
     if (i === 0) return true;
     return /[\s,|\n(]/.test(src[i - 1]);
   }
