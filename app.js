@@ -34,6 +34,8 @@
       circle: null,
       accuracy: null,
       filter: null,
+      bias: null,
+      moving: false,
       bestAccuracy: null,
       goodFixAt: 0,
       following: false,
@@ -858,8 +860,10 @@
   const LOCATE_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.94 2.4A9.01 9.01 0 0 0 13 3.06V1h-2v2.06A9.01 9.01 0 0 0 3.06 11H1v2h2.06A9.01 9.01 0 0 0 11 20.94V23h2v-2.06A9.01 9.01 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>`;
 
   // Metres/second of assumed movement — how fast the smoothing lets go of an
-  // old estimate. Low enough to steady a standing user, high enough to walk.
-  const LOCATE_DRIFT = 3;
+  // old estimate. Standing still wants a tiny value so GPS noise can't wander
+  // the dot; walking wants a loose one so the dot keeps up.
+  const LOCATE_DRIFT_STILL = 0.6;
+  const LOCATE_DRIFT_MOVING = 4;
   const LOCATE_WORST_ACCURACY = 600;
 
   function streetZoomForAccuracy(meters) {
@@ -869,27 +873,57 @@
     return 17;
   }
 
+  // Is the phone actually moving? Noise pulls the raw fix around the estimate
+  // in random directions, so its running average stays near zero; real walking
+  // pulls it the same way every time. A reported speed beats guessing, but it's
+  // often missing indoors, which is exactly where the noise is worst.
+  function updateMovementGuess(lat, lng, prev, speed, accuracy) {
+    const loc = state.locate;
+    if (Number.isFinite(speed) && speed >= 0) {
+      loc.moving = speed > 0.7;
+      return loc.moving;
+    }
+
+    const north = (lat - prev.lat) * 111_320;
+    const east = (lng - prev.lng) * 111_320 * Math.cos((lat * Math.PI) / 180);
+    const bias = loc.bias || { north: 0, east: 0 };
+    bias.north = bias.north * 0.65 + north * 0.35;
+    bias.east = bias.east * 0.65 + east * 0.35;
+    loc.bias = bias;
+
+    // The bar scales with the fix's own accuracy, since noisier fixes swing
+    // further, and it drops once moving so the dot doesn't flap between modes.
+    const pull = Math.hypot(bias.north, bias.east);
+    const trigger = Math.max(4, accuracy * 0.5);
+    loc.moving = pull > (loc.moving ? trigger * 0.5 : trigger);
+    return loc.moving;
+  }
+
   // Accuracy-weighted smoothing (a 1-D Kalman filter per axis). A phone
   // interleaves tight GPS fixes with coarse Wi-Fi/cell ones; weighting each
   // fix by its own accuracy keeps the bad ones from dragging the dot down the
   // street, and costs a handful of multiplications per fix.
-  function smoothLocationFix(lat, lng, accuracy, time) {
+  function smoothLocationFix(lat, lng, accuracy, time, speed) {
     const loc = state.locate;
     const variance = accuracy * accuracy;
     const prev = loc.filter;
 
     if (!prev) {
+      loc.bias = null;
       loc.filter = { lat, lng, variance, time };
       return loc.filter;
     }
 
+    const moving = updateMovementGuess(lat, lng, prev, speed, accuracy);
+    const drift = moving ? LOCATE_DRIFT_MOVING : LOCATE_DRIFT_STILL;
     const dt = Math.max(0, time - prev.time);
-    const grown = prev.variance + (dt * LOCATE_DRIFT * LOCATE_DRIFT) / 1000;
+    const grown = prev.variance + (dt * drift * drift) / 1000;
 
     // A fix well outside the current estimate is real movement (or the old
     // estimate was wrong) — restart rather than crawling there over a minute.
     const jump = state.map.distance([prev.lat, prev.lng], [lat, lng]);
     if (jump > accuracy + Math.sqrt(grown) + 150) {
+      loc.bias = null;
       loc.filter = { lat, lng, variance, time };
       return loc.filter;
     }
@@ -972,7 +1006,13 @@
     const time = pos.timestamp || Date.now();
     if (shouldIgnoreFix(reported, time)) return;
 
-    const fix = smoothLocationFix(latitude, longitude, reported, time);
+    const fix = smoothLocationFix(
+      latitude,
+      longitude,
+      reported,
+      time,
+      pos.coords.speed
+    );
     const latlng = L.latLng(fix.lat, fix.lng);
     const radius = Math.max(Math.sqrt(fix.variance), 5);
 
@@ -1007,9 +1047,23 @@
         }),
       }).addTo(state.map);
     } else {
+      // Move only for shifts bigger than the leftover noise, so standing still
+      // looks parked instead of crawling. The threshold stays well inside the
+      // accuracy circle, so it can't cost real precision.
+      const shift = state.map.distance(loc.marker.getLatLng(), latlng);
+      const deadband = loc.moving ? 1 : Math.min(Math.max(radius * 0.4, 3), 6);
+      const shown = loc.circle.getRadius();
+      const resize = Math.abs(radius - shown) > Math.max(shown * 0.25, 3);
+
+      if (shift < deadband) {
+        if (resize) loc.circle.setRadius(radius);
+        updateLocateButton();
+        return;
+      }
+
       loc.marker.setLatLng(latlng);
       loc.circle.setLatLng(latlng);
-      loc.circle.setRadius(radius);
+      if (resize) loc.circle.setRadius(radius);
     }
 
     updateLocateButton();
@@ -1071,6 +1125,8 @@
       loc.circle = null;
       loc.accuracy = null;
       loc.filter = null;
+      loc.bias = null;
+      loc.moving = false;
       loc.bestAccuracy = null;
       loc.goodFixAt = 0;
     }
