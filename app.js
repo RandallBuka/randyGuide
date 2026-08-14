@@ -28,6 +28,18 @@
     markerMode: null, // "canvas" | "icon"
     markersByKey: new Map(),
     searchMarker: null,
+    locate: {
+      watchId: null,
+      marker: null,
+      circle: null,
+      accuracy: null,
+      following: false,
+      firstFix: false,
+      seeking: false,
+      denied: false,
+      button: null,
+      resumeOnVisible: false,
+    },
     contentHash: null,
     pollTimer: null,
     renderTimer: null,
@@ -836,6 +848,232 @@
     const bounds = L.latLngBounds(latLngs);
     if (!bounds.isValid()) return;
     state.map.fitBounds(bounds.pad(0.08), { maxZoom: 5, animate: false });
+  }
+
+  const LOCATE_PANE = "rg-locate";
+
+  const LOCATE_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.94 2.4A9.01 9.01 0 0 0 13 3.06V1h-2v2.06A9.01 9.01 0 0 0 3.06 11H1v2h2.06A9.01 9.01 0 0 0 11 20.94V23h2v-2.06A9.01 9.01 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>`;
+
+  function streetZoomForAccuracy(meters) {
+    if (!Number.isFinite(meters)) return 15;
+    if (meters > 2_000) return 12;
+    if (meters > 500) return 14;
+    return 16;
+  }
+
+  function updateLocateButton() {
+    const btn = state.locate.button;
+    if (!btn) return;
+    const { marker, following, seeking, denied } = state.locate;
+    const mode = seeking
+      ? "seeking"
+      : following
+        ? "following"
+        : marker
+          ? "on"
+          : "off";
+    btn.dataset.state = mode;
+    btn.setAttribute("aria-pressed", following ? "true" : "false");
+    btn.title = denied
+      ? "Location blocked — allow it in your browser settings"
+      : mode === "following"
+        ? "Stop showing my location"
+        : mode === "on"
+          ? "Recenter on my location"
+          : "Show my location";
+  }
+
+  function followLocation(latlng, accuracy) {
+    const map = state.map;
+    if (!map || state.mapMoving) return;
+    const loc = state.locate;
+
+    if (loc.firstFix) {
+      loc.firstFix = false;
+      const zoom = Math.max(map.getZoom(), streetZoomForAccuracy(accuracy));
+      map.setView(latlng, zoom, { animate: true });
+      return;
+    }
+
+    // Recenter only once the dot drifts out of the middle of the screen, so a
+    // walking user doesn't trigger a marker pass on every GPS tick.
+    const size = map.getSize();
+    const pt = map.latLngToContainerPoint(latlng);
+    const padX = size.x * 0.3;
+    const padY = size.y * 0.3;
+    const outside =
+      pt.x < padX ||
+      pt.x > size.x - padX ||
+      pt.y < padY ||
+      pt.y > size.y - padY;
+    if (outside) map.panTo(latlng, { animate: true });
+  }
+
+  function drawLocation(pos) {
+    if (!state.map) return;
+    const { latitude, longitude, accuracy } = pos.coords || {};
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+
+    const loc = state.locate;
+    const latlng = L.latLng(latitude, longitude);
+    const radius = Number.isFinite(accuracy) ? Math.max(accuracy, 0) : 0;
+    loc.accuracy = radius || null;
+    loc.seeking = false;
+    loc.denied = false;
+
+    if (!loc.marker) {
+      loc.circle = L.circle(latlng, {
+        pane: LOCATE_PANE,
+        radius,
+        interactive: false,
+        color: "#1a73e8",
+        weight: 1,
+        opacity: 0.35,
+        fillColor: "#1a73e8",
+        fillOpacity: 0.14,
+      }).addTo(state.map);
+      loc.marker = L.marker(latlng, {
+        pane: LOCATE_PANE,
+        interactive: false,
+        keyboard: false,
+        icon: L.divIcon({
+          className: "rg-locate-marker",
+          html: `<span class="rg-locate-pulse"></span><span class="rg-locate-dot"></span>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
+        }),
+      }).addTo(state.map);
+    } else {
+      loc.marker.setLatLng(latlng);
+      loc.circle.setLatLng(latlng);
+      loc.circle.setRadius(radius);
+    }
+
+    updateLocateButton();
+    if (loc.following) followLocation(latlng, radius);
+  }
+
+  function onLocationError(err) {
+    const loc = state.locate;
+    loc.seeking = false;
+    loc.following = false;
+    if (err && err.code === 1) {
+      loc.denied = true;
+      stopLocationWatch({ keepDot: false });
+    }
+    updateLocateButton();
+  }
+
+  function startLocationWatch({ follow = true } = {}) {
+    if (!navigator.geolocation) return;
+    const loc = state.locate;
+
+    if (loc.watchId != null) {
+      loc.following = follow;
+      if (follow && loc.marker) {
+        loc.firstFix = true;
+        followLocation(loc.marker.getLatLng(), loc.accuracy);
+      }
+      updateLocateButton();
+      return;
+    }
+
+    loc.following = follow;
+    loc.firstFix = follow;
+    loc.seeking = !loc.marker;
+    updateLocateButton();
+
+    loc.watchId = navigator.geolocation.watchPosition(
+      drawLocation,
+      onLocationError,
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 2_000 }
+    );
+  }
+
+  function stopLocationWatch({ keepDot = false } = {}) {
+    const loc = state.locate;
+    if (loc.watchId != null) {
+      navigator.geolocation.clearWatch(loc.watchId);
+      loc.watchId = null;
+    }
+    loc.following = false;
+    loc.firstFix = false;
+    loc.seeking = false;
+    if (!keepDot) {
+      if (loc.marker) state.map?.removeLayer(loc.marker);
+      if (loc.circle) state.map?.removeLayer(loc.circle);
+      loc.marker = null;
+      loc.circle = null;
+      loc.accuracy = null;
+    }
+    updateLocateButton();
+  }
+
+  function toggleLocation() {
+    const loc = state.locate;
+    if (loc.following) {
+      stopLocationWatch();
+      return;
+    }
+    startLocationWatch({ follow: true });
+  }
+
+  // Returning visitors who already granted permission get the dot back without
+  // a prompt; everyone else pays nothing until they tap the button.
+  async function maybeAutoStartLocation() {
+    if (!navigator.geolocation || !navigator.permissions?.query) return;
+    try {
+      const status = await navigator.permissions.query({ name: "geolocation" });
+      if (status.state !== "granted") return;
+      startLocationWatch({ follow: false });
+    } catch {
+      // Older Safari can't query the geolocation permission — stay opt-in
+    }
+  }
+
+  function addLocateControl() {
+    const control = L.control({ position: "bottomright" });
+    control.onAdd = () => {
+      const btn = L.DomUtil.create("button", "rg-locate-btn");
+      btn.type = "button";
+      btn.innerHTML = LOCATE_ICON_SVG;
+      btn.setAttribute("aria-label", "Show my location");
+      L.DomEvent.disableClickPropagation(btn);
+      L.DomEvent.on(btn, "click", (e) => {
+        L.DomEvent.stop(e);
+        toggleLocation();
+      });
+      state.locate.button = btn;
+      updateLocateButton();
+      return btn;
+    };
+    control.addTo(state.map);
+  }
+
+  function wireLocationTracking() {
+    state.map.createPane(LOCATE_PANE).style.pointerEvents = "none";
+    state.map.getPane(LOCATE_PANE).style.zIndex = 450;
+    addLocateControl();
+
+    // Dragging by hand means "let me look around" — keep the dot, drop follow.
+    state.map.on("dragstart", () => {
+      if (!state.locate.following) return;
+      state.locate.following = false;
+      updateLocateButton();
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      const loc = state.locate;
+      if (document.hidden) {
+        if (loc.watchId == null) return;
+        loc.resumeOnVisible = true;
+        stopLocationWatch({ keepDot: true });
+        return;
+      }
+      if (!loc.resumeOnVisible) return;
+      loc.resumeOnVisible = false;
+      startLocationWatch({ follow: false });
+    });
   }
 
   async function applyPlacesData(data) {
@@ -1880,6 +2118,8 @@
     state.map.on("zoomstart", beginMapGesture);
     state.map.on("moveend", endMapGesture);
     state.map.on("zoomend", endMapGesture);
+
+    wireLocationTracking();
   }
 
   async function boot() {
@@ -1889,6 +2129,8 @@
 
     try {
       await loadPlaces();
+      const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
+      idle(() => maybeAutoStartLocation());
       const hasApi = await detectSyncApi();
       if (hasApi) {
         try {

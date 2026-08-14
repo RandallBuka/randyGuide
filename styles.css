@@ -626,6 +626,103 @@ body {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+.rg-locate-marker {
+  background: transparent;
+  border: 0;
+}
+
+.rg-locate-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #1a73e8;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.rg-locate-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: rgba(26, 115, 232, 0.45);
+  animation: rg-locate-pulse 2s ease-out infinite;
+}
+
+@keyframes rg-locate-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.rg-locate-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0;
+  background: color-mix(in srgb, #ffffff 94%, var(--paper));
+  color: var(--ink-soft);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+
+.rg-locate-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.rg-locate-btn:hover {
+  color: var(--ink);
+}
+
+.rg-locate-btn[data-state="on"],
+.rg-locate-btn[data-state="following"] {
+  color: #1a73e8;
+}
+
+.rg-locate-btn[data-state="following"] {
+  background: color-mix(in srgb, #1a73e8 12%, #ffffff);
+}
+
+.rg-locate-btn[data-state="seeking"] svg {
+  animation: rg-locate-spin 1.1s linear infinite;
+}
+
+@keyframes rg-locate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-locate-pulse,
+  .rg-locate-btn[data-state="seeking"] svg {
+    animation: none;
+  }
+}
+
 .rg-search-popup .title {
   margin: 0;
   font-family: var(--font-display);

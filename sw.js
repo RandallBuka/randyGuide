@@ -1,14 +1,14 @@
 /* Randy's Guide service worker — works at / or /randyGuide/ */
-const CACHE = "randys-guide-v31";
+const CACHE = "randys-guide-v32";
 
 self.addEventListener("install", (event) => {
   const base = new URL(self.registration.scope).pathname;
   const PRECACHE = [
     base,
     `${base}index.html`,
-    `${base}styles.css?v=31`,
-    `${base}app.js?v=31`,
-    `${base}kml-client.js?v=31`,
+    `${base}styles.css?v=32`,
+    `${base}app.js?v=32`,
+    `${base}kml-client.js?v=32`,
     `${base}manifest.webmanifest`,
     `${base}icons/app/icon-192.png`,
     `${base}icons/app/icon-512.png`,
