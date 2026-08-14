@@ -629,6 +629,13 @@ body {
 .rg-locate-marker {
   background: transparent;
   border: 0;
+  /* Glide between fixes instead of teleporting. Leaflet transforms the whole
+     pane when panning, so this only animates real position changes. */
+  transition: transform 0.5s cubic-bezier(0.33, 0.05, 0.2, 1);
+}
+
+.leaflet-zoom-anim .rg-locate-marker {
+  transition: none;
 }
 
 .rg-locate-dot {
@@ -720,6 +727,10 @@ body {
   .rg-locate-pulse,
   .rg-locate-btn[data-state="seeking"] svg {
     animation: none;
+  }
+
+  .rg-locate-marker {
+    transition: none;
   }
 }
 

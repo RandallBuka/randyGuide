@@ -33,6 +33,9 @@
       marker: null,
       circle: null,
       accuracy: null,
+      filter: null,
+      bestAccuracy: null,
+      goodFixAt: 0,
       following: false,
       firstFix: false,
       seeking: false,
@@ -854,11 +857,61 @@
 
   const LOCATE_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.94 2.4A9.01 9.01 0 0 0 13 3.06V1h-2v2.06A9.01 9.01 0 0 0 3.06 11H1v2h2.06A9.01 9.01 0 0 0 11 20.94V23h2v-2.06A9.01 9.01 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>`;
 
+  // Metres/second of assumed movement — how fast the smoothing lets go of an
+  // old estimate. Low enough to steady a standing user, high enough to walk.
+  const LOCATE_DRIFT = 3;
+  const LOCATE_WORST_ACCURACY = 600;
+
   function streetZoomForAccuracy(meters) {
     if (!Number.isFinite(meters)) return 15;
     if (meters > 2_000) return 12;
     if (meters > 500) return 14;
-    return 16;
+    return 17;
+  }
+
+  // Accuracy-weighted smoothing (a 1-D Kalman filter per axis). A phone
+  // interleaves tight GPS fixes with coarse Wi-Fi/cell ones; weighting each
+  // fix by its own accuracy keeps the bad ones from dragging the dot down the
+  // street, and costs a handful of multiplications per fix.
+  function smoothLocationFix(lat, lng, accuracy, time) {
+    const loc = state.locate;
+    const variance = accuracy * accuracy;
+    const prev = loc.filter;
+
+    if (!prev) {
+      loc.filter = { lat, lng, variance, time };
+      return loc.filter;
+    }
+
+    const dt = Math.max(0, time - prev.time);
+    const grown = prev.variance + (dt * LOCATE_DRIFT * LOCATE_DRIFT) / 1000;
+
+    // A fix well outside the current estimate is real movement (or the old
+    // estimate was wrong) — restart rather than crawling there over a minute.
+    const jump = state.map.distance([prev.lat, prev.lng], [lat, lng]);
+    if (jump > accuracy + Math.sqrt(grown) + 150) {
+      loc.filter = { lat, lng, variance, time };
+      return loc.filter;
+    }
+
+    const gain = grown / (grown + variance);
+    prev.lat += gain * (lat - prev.lat);
+    prev.lng += gain * (lng - prev.lng);
+    prev.variance = (1 - gain) * grown;
+    prev.time = time;
+    return prev;
+  }
+
+  function shouldIgnoreFix(accuracy, time) {
+    const loc = state.locate;
+    if (accuracy > LOCATE_WORST_ACCURACY && loc.marker) return true;
+    // Don't let a coarse network fix undo a recent precise one.
+    const sinceGood = time - (loc.goodFixAt || 0);
+    return (
+      loc.bestAccuracy != null &&
+      sinceGood < 20_000 &&
+      accuracy > loc.bestAccuracy * 4 + 30
+    );
   }
 
   function updateLocateButton() {
@@ -915,9 +968,19 @@
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
 
     const loc = state.locate;
-    const latlng = L.latLng(latitude, longitude);
-    const radius = Number.isFinite(accuracy) ? Math.max(accuracy, 0) : 0;
-    loc.accuracy = radius || null;
+    const reported = Number.isFinite(accuracy) ? Math.max(accuracy, 1) : 100;
+    const time = pos.timestamp || Date.now();
+    if (shouldIgnoreFix(reported, time)) return;
+
+    const fix = smoothLocationFix(latitude, longitude, reported, time);
+    const latlng = L.latLng(fix.lat, fix.lng);
+    const radius = Math.max(Math.sqrt(fix.variance), 5);
+
+    if (loc.bestAccuracy == null || reported <= loc.bestAccuracy) {
+      loc.bestAccuracy = reported;
+    }
+    if (reported <= 40) loc.goodFixAt = time;
+    loc.accuracy = radius;
     loc.seeking = false;
     loc.denied = false;
 
@@ -986,7 +1049,9 @@
     loc.watchId = navigator.geolocation.watchPosition(
       drawLocation,
       onLocationError,
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 2_000 }
+      // maximumAge 0: never reuse a stale cached fix, which is usually the
+      // coarse network one that puts you on the next street over.
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 }
     );
   }
 
@@ -1005,6 +1070,9 @@
       loc.marker = null;
       loc.circle = null;
       loc.accuracy = null;
+      loc.filter = null;
+      loc.bestAccuracy = null;
+      loc.goodFixAt = 0;
     }
     updateLocateButton();
   }
