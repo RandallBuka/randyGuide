@@ -238,9 +238,20 @@
   function looksLikeNotesList(inner) {
     const t = String(inner || "").trim();
     if (!t) return false;
+    // Nested lists are marked with +/- bullets, not commas alone
     if (/^[+\-–—•]/.test(t)) return true;
-    if (t.includes(",")) return true;
+    if (/[\s,|\n(][+\-–—•]/.test(t)) return true;
     return false;
+  }
+
+  function isNotesBulletAt(src, i, depth, brackets) {
+    if (depth !== 0 || brackets !== 0) return false;
+    const ch = src[i];
+    if (!"+-–—•".includes(ch)) return false;
+    // Bullet markers appear at the start or after a separator — never mid-word
+    // (so "Bacon, Egg & Cheese" stays one item; "+Bacon, +Egg" are two).
+    if (i === 0) return true;
+    return /[\s,|\n(]/.test(src[i - 1]);
   }
 
   function splitNotesTopLevel(text) {
@@ -256,14 +267,14 @@
       else if (ch === "(") depth += 1;
       else if (ch === ")") depth = Math.max(0, depth - 1);
 
-      if (depth === 0 && brackets === 0 && (ch === "," || ch === "|" || ch === "\n")) {
-        if (cur.trim()) items.push(cur.trim());
-        cur = "";
+      if (isNotesBulletAt(src, i, depth, brackets) && cur.trim()) {
+        items.push(cur.replace(/[,|\s]+$/g, "").trim());
+        cur = ch;
         continue;
       }
       cur += ch;
     }
-    if (cur.trim()) items.push(cur.trim());
+    if (cur.trim()) items.push(cur.replace(/[,|\s]+$/g, "").trim());
     return items;
   }
 
