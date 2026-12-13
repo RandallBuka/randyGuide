@@ -892,13 +892,20 @@
     return `${place.icon}|${place.layer}|${place.lat}|${place.lng}|${place.n}`;
   }
 
+  function matchesCollectionFilters(place) {
+    // Collections default on. Turning one off hides every pin in it.
+    // A pin in two collections is hidden if either is off. Untagged pins stay.
+    const tags = place._tags || [];
+    for (const key of tags) {
+      if (!state.activeTags.has(key)) return false;
+    }
+    return true;
+  }
+
   function matchesFilters(place, q) {
     if (!state.activeIcons.has(place.icon)) return false;
     if (!state.activeLayers.has(place.layer)) return false;
-    if (state.activeTags.size) {
-      const tags = place._tags || [];
-      if (!tags.some((key) => state.activeTags.has(key))) return false;
-    }
+    if (!matchesCollectionFilters(place)) return false;
     if (!q) return true;
     return `${place.n}\n${place.d}`.toLowerCase().includes(q);
   }
@@ -1547,8 +1554,14 @@
     if (!state.data) {
       state.activeIcons = new Set(iconKeys);
       state.activeLayers = new Set(layerKeys);
+      state.activeTags = new Set(COLLECTION_DEFS.map((d) => d.key));
       return;
     }
+
+    const tagKeys = new Set(COLLECTION_DEFS.map((d) => d.key));
+    state.activeTags = new Set(
+      [...state.activeTags].filter((k) => tagKeys.has(k))
+    );
 
     const prevIconKeys = new Set(state.data.icons.map((i) => i.key));
     const prevLayerKeys = new Set(state.data.layers.map((l) => l.key));
@@ -1903,16 +1916,10 @@
       state.activeLayers.add(place.layer);
       filtersChanged = true;
     }
-    if (state.activeTags.size) {
-      const tags = place._tags || [];
-      if (!tags.some((key) => state.activeTags.has(key))) {
-        if (tags.length) {
-          for (const key of tags) state.activeTags.add(key);
-        } else {
-          state.activeTags.clear();
-        }
-        filtersChanged = true;
-      }
+    const tags = place._tags || [];
+    if (tags.some((key) => !state.activeTags.has(key))) {
+      for (const key of tags) state.activeTags.add(key);
+      filtersChanged = true;
     }
     if (filtersChanged && state.data) {
       renderFilterList(els.iconFilters, state.data.icons, "icon");
