@@ -32,7 +32,7 @@
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
       crossorigin=""
     />
-    <link rel="stylesheet" href="styles.css?v=34" />
+    <link rel="stylesheet" href="styles.css?v=35" />
   </head>
   <body>
     <div class="app">
@@ -97,6 +97,20 @@
             </div>
           </div>
           <div id="layer-filters" class="filter-list"></div>
+        </section>
+
+        <section class="filter-section">
+          <div class="section-head">
+            <h2>Collections</h2>
+            <div class="section-actions">
+              <button type="button" data-action="tags-all">All</button>
+              <button type="button" data-action="tags-none">None</button>
+            </div>
+          </div>
+          <p class="filter-hint">
+            Leave all off to show every pin. A pin can belong to more than one.
+          </p>
+          <div id="tag-filters" class="filter-list"></div>
         </section>
 
         <footer class="sidebar-footer">
@@ -194,7 +208,7 @@
       crossorigin=""
     ></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="kml-client.js?v=34"></script>
-    <script src="app.js?v=34"></script>
+    <script src="kml-client.js?v=35"></script>
+    <script src="app.js?v=35"></script>
   </body>
 </html>

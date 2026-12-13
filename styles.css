@@ -238,6 +238,13 @@ body {
   text-decoration: underline;
 }
 
+.filter-hint {
+  margin: -0.15rem 0 0;
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
 .filter-list {
   display: flex;
   flex-direction: column;

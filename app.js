@@ -21,6 +21,7 @@
     places: [],
     activeIcons: new Set(),
     activeLayers: new Set(),
+    activeTags: new Set(),
     query: "",
     map: null,
     layer: null,
@@ -66,6 +67,123 @@
     "route-pin": "#DB4436",
   };
 
+  // Content-based collections. New pins are included automatically when their
+  // title or notes match — nothing is stored on the place besides a cache of
+  // which collections it currently belongs to.
+  const COLLECTION_DEFS = [
+    {
+      key: "national-park",
+      label: "National Parks",
+      match: (place) => /national park/i.test(place.n || ""),
+    },
+    {
+      key: "bib-gourmand",
+      label: "Bib Gourmands",
+      testBracket: /bib\s+gourmand/i,
+    },
+    {
+      key: "michelin-1",
+      label: "One-Star Michelins",
+      match: (place, brackets) =>
+        brackets.some((b) => michelinStarLevel(b, ["one", "1"])),
+    },
+    {
+      key: "michelin-2",
+      label: "Two-Star Michelins",
+      match: (place, brackets) =>
+        brackets.some((b) => michelinStarLevel(b, ["two", "2"])),
+    },
+    {
+      key: "michelin-3",
+      label: "Three-Star Michelins",
+      match: (place, brackets) =>
+        brackets.some((b) => michelinStarLevel(b, ["three", "3"])),
+    },
+    {
+      key: "ddd",
+      label: "Diners, Drive-Ins, & Dives",
+      testBracket: /\bddd\b/i,
+    },
+    {
+      key: "cooks-tour",
+      label: "Anthony Bourdain: A Cook's Tour",
+      testBracket: /cook['’]?s\s+tour/i,
+    },
+    {
+      key: "no-reservations",
+      label: "Anthony Bourdain: No Reservations",
+      testBracket: /no\s+reservations/i,
+    },
+    {
+      key: "the-layover",
+      label: "Anthony Bourdain: The Layover",
+      testBracket: /the\s+layover/i,
+    },
+    {
+      key: "atlas-obscura",
+      label: "Atlas Obscura",
+      testBracket: /atlas\s+obscura/i,
+    },
+  ];
+
+  function noteBrackets(notes) {
+    const out = [];
+    const re = /\[([^[\]]*)\]/g;
+    let match;
+    while ((match = re.exec(notes || ""))) {
+      const inner = match[1].trim();
+      if (!inner) continue;
+      // Long quoted writeups can mention Michelin without being a star tag
+      if (inner.startsWith('"') || inner.startsWith("'") || inner.length > 80) {
+        continue;
+      }
+      out.push(inner);
+    }
+    return out;
+  }
+
+  function michelinStarLevel(bracket, names) {
+    const text = String(bracket).toLowerCase();
+    if (!text.includes("michelin")) return false;
+    return names.some((name) => {
+      const star = `${name}[\\s-]*stars?`;
+      const flipped = `stars?[\\s-]*${name}`;
+      const split = `${name}[\\s-]+michelin[\\s-]+stars?`;
+      return new RegExp(`(?:${star}|${flipped}|${split})`).test(text);
+    });
+  }
+
+  function matchingCollectionKeys(place) {
+    const brackets = noteBrackets(place.d || "");
+    const keys = [];
+    for (const def of COLLECTION_DEFS) {
+      if (typeof def.match === "function") {
+        if (def.match(place, brackets)) keys.push(def.key);
+      } else if (def.testBracket && brackets.some((b) => def.testBracket.test(b))) {
+        keys.push(def.key);
+      }
+    }
+    return keys;
+  }
+
+  function annotatePlaceTags(place) {
+    place._tags = matchingCollectionKeys(place);
+  }
+
+  function collectionItems(places) {
+    const counts = Object.fromEntries(COLLECTION_DEFS.map((d) => [d.key, 0]));
+    for (const place of places || []) {
+      for (const key of place._tags || []) {
+        if (key in counts) counts[key] += 1;
+      }
+    }
+    return COLLECTION_DEFS.map((def) => ({
+      key: def.key,
+      label: def.label,
+      count: counts[def.key],
+    }));
+  }
+
   const preparedIconUrls = new Map();
   const leafletIconCache = new Map();
   let didFitInitialView = false;
@@ -73,6 +191,7 @@
   const els = {
     iconFilters: document.getElementById("icon-filters"),
     layerFilters: document.getElementById("layer-filters"),
+    tagFilters: document.getElementById("tag-filters"),
     search: document.getElementById("search"),
     guideSearchResults: document.getElementById("guide-search-results"),
     placeSearch: document.getElementById("place-search"),
@@ -776,6 +895,10 @@
   function matchesFilters(place, q) {
     if (!state.activeIcons.has(place.icon)) return false;
     if (!state.activeLayers.has(place.layer)) return false;
+    if (state.activeTags.size) {
+      const tags = place._tags || [];
+      if (!tags.some((key) => state.activeTags.has(key))) return false;
+    }
     if (!q) return true;
     return `${place.n}\n${place.d}`.toLowerCase().includes(q);
   }
@@ -1207,6 +1330,7 @@
     // Stable ids so every place gets its own marker (no key collisions)
     for (let i = 0; i < state.places.length; i += 1) {
       state.places[i]._id = i;
+      annotatePlaceTags(state.places[i]);
     }
     leafletIconCache.clear();
     preparedIconUrls.clear();
@@ -1214,6 +1338,7 @@
     state.markerMode = null;
     renderFilterList(els.iconFilters, data.icons, "icon");
     renderFilterList(els.layerFilters, data.layers, "layer");
+    renderFilterList(els.tagFilters, collectionItems(state.places), "tag");
     await ensureIconsReady();
     await fitInitialView();
     scheduleRender({ immediate: true });
@@ -1334,6 +1459,7 @@
   }
 
   function renderFilterList(container, items, kind) {
+    if (!container) return;
     container.innerHTML = "";
     for (const item of items) {
       const id = `${kind}-${item.key}`;
@@ -1347,9 +1473,16 @@
       input.checked =
         kind === "icon"
           ? state.activeIcons.has(item.key)
-          : state.activeLayers.has(item.key);
+          : kind === "tag"
+            ? state.activeTags.has(item.key)
+            : state.activeLayers.has(item.key);
       input.addEventListener("change", () => {
-        const set = kind === "icon" ? state.activeIcons : state.activeLayers;
+        const set =
+          kind === "icon"
+            ? state.activeIcons
+            : kind === "tag"
+              ? state.activeTags
+              : state.activeLayers;
         if (input.checked) set.add(item.key);
         else set.delete(item.key);
         // Deferred so the checkbox UI paints before a heavy marker pass
@@ -1391,6 +1524,13 @@
         on ? state.data.icons.map((i) => i.key) : []
       );
       renderFilterList(els.iconFilters, state.data.icons, "icon");
+    } else if (kind === "tags") {
+      state.activeTags = new Set(on ? COLLECTION_DEFS.map((d) => d.key) : []);
+      renderFilterList(
+        els.tagFilters,
+        collectionItems(state.places),
+        "tag"
+      );
     } else {
       state.activeLayers = new Set(
         on ? state.data.layers.map((l) => l.key) : []
@@ -1595,6 +1735,8 @@
         if (action === "icons-none") setAll("icons", false);
         if (action === "layers-all") setAll("layers", true);
         if (action === "layers-none") setAll("layers", false);
+        if (action === "tags-all") setAll("tags", true);
+        if (action === "tags-none") setAll("tags", false);
       });
     });
 
@@ -1761,9 +1903,25 @@
       state.activeLayers.add(place.layer);
       filtersChanged = true;
     }
+    if (state.activeTags.size) {
+      const tags = place._tags || [];
+      if (!tags.some((key) => state.activeTags.has(key))) {
+        if (tags.length) {
+          for (const key of tags) state.activeTags.add(key);
+        } else {
+          state.activeTags.clear();
+        }
+        filtersChanged = true;
+      }
+    }
     if (filtersChanged && state.data) {
       renderFilterList(els.iconFilters, state.data.icons, "icon");
       renderFilterList(els.layerFilters, state.data.layers, "layer");
+      renderFilterList(
+        els.tagFilters,
+        collectionItems(state.places),
+        "tag"
+      );
     }
 
     const labels = guidePinLabels(place);
