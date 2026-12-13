@@ -1,41 +1,19 @@
-name: Refresh places from My Maps
+# Retired. Refresh now lives in refresh-places.yml so GitHub assigns a
+# new workflow id. The previous workflow's runs were stuck queued with
+# zero jobs and could not be cancelled.
+name: Retired My Maps deploy
 
-# Pages publishes from the main branch. This job pulls Google My Maps and
-# commits places.json when pins change, which triggers a Pages build.
 on:
-  schedule:
-    # Refresh from Google My Maps every 6 hours
-    - cron: "0 */6 * * *"
   workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: mymaps-sync
-  cancel-in-progress: true
+    inputs:
+      unused:
+        description: "Do not run. Use Refresh places from My Maps instead."
+        type: boolean
+        default: false
 
 jobs:
-  sync:
-    runs-on: ubuntu-latest
+  retired:
+    if: false
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Sync places from Google My Maps
-        run: python scripts/sync_mymaps.py
-
-      - name: Commit places.json when the map changed
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/places.json
-          if git diff --staged --quiet; then
-            echo "No map changes"
-            exit 0
-          fi
-          git commit -m "Refresh places from Google My Maps."
-          git push
+      - run: echo retired
