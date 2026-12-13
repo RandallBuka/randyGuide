@@ -1,6 +1,6 @@
 name: Deploy to GitHub Pages
 
-# Touch the workflow file so GitHub re-enables it after inactivity.
+# Re-enabled after GitHub disabled this workflow for inactivity.
 on:
   push:
     branches: [main]
