@@ -1,25 +1,22 @@
-name: Deploy to GitHub Pages
+name: Refresh places from My Maps
 
-# Re-enabled after GitHub disabled this workflow for inactivity.
+# Pages publishes from the main branch. This job pulls Google My Maps and
+# commits places.json when pins change, which triggers a Pages build.
 on:
-  push:
-    branches: [main]
   schedule:
     # Refresh from Google My Maps every 6 hours
     - cron: "0 */6 * * *"
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: pages
+  group: mymaps-sync
   cancel-in-progress: true
 
 jobs:
-  build:
+  sync:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,28 +26,16 @@ jobs:
           python-version: "3.12"
 
       - name: Sync places from Google My Maps
-        run: python scripts/sync_mymaps.py --force
+        run: python scripts/sync_mymaps.py
 
-      - name: Stage static site
+      - name: Commit places.json when the map changed
         run: |
-          mkdir -p _site/data _site/icons/app _site/icons
-          cp index.html app.js styles.css sw.js manifest.webmanifest kml-client.js _site/
-          cp -r icons/app _site/icons/
-          # Keep stock pin icons used by the sidebar swatches
-          cp icons/*.png _site/icons/ 2>/dev/null || true
-          cp data/places.json _site/data/
-          touch _site/.nojekyll
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/deploy-pages@v4
-        id: deployment
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/places.json
+          if git diff --staged --quiet; then
+            echo "No map changes"
+            exit 0
+          fi
+          git commit -m "Refresh places from Google My Maps."
+          git push
